@@ -24,7 +24,7 @@ import requests
 SHEET_URL = os.environ.get("SHEET_URL", "").strip()
 SHEET_SECRET = os.environ.get("SHEET_SECRET", "").strip()
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 PKT = timezone(timedelta(hours=5))
 
@@ -91,6 +91,9 @@ def ask_groq(system, user, search=False, max_tokens=1500):
         r = requests.post(GROQ_URL, json=body, headers=headers, timeout=180)
         if r.status_code == 429:
             print("Groq says: " + r.text[:300])
+            if "tokens per day" in r.text:
+                stop("Groq's free DAILY limit is used up for this model. "
+                     "Wait until tomorrow, switch GROQ_MODEL to another model, or add billing in Groq.")
             try:
                 wait = float(r.headers.get("retry-after", 30))
             except ValueError:
