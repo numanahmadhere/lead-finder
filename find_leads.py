@@ -70,7 +70,7 @@ def send_to_sheet(leads):
 # 2. Talk to Groq
 # ---------------------------------------------------------------
 
-def ask_groq(system, user, search=False):
+def ask_groq(system, user, search=False, max_tokens=1500):
     """Sends one request to Groq and returns the text of the answer."""
     body = {
         "model": MODEL,
@@ -79,24 +79,30 @@ def ask_groq(system, user, search=False):
             {"role": "user", "content": user},
         ],
         "temperature": 0.3,
-        "max_completion_tokens": 8000,
+        "max_completion_tokens": 4000 if search else max_tokens,
     }
     if search:
         body["tools"] = [{"type": "browser_search"}]
         body["tool_choice"] = "required"
-        body["reasoning_effort"] = "medium"
+        body["reasoning_effort"] = "low"
 
     headers = {"Authorization": "Bearer " + GROQ_KEY}
-    for attempt in range(3):
+    for attempt in range(5):
         r = requests.post(GROQ_URL, json=body, headers=headers, timeout=180)
         if r.status_code == 429:
-            print("Groq is busy, waiting 20 seconds...")
-            time.sleep(20)
+            print("Groq says: " + r.text[:300])
+            try:
+                wait = float(r.headers.get("retry-after", 30))
+            except ValueError:
+                wait = 30
+            wait = min(max(wait, 15), 65)
+            print(f"Waiting {int(wait)} seconds (try {attempt + 1} of 5)...")
+            time.sleep(wait)
             continue
         if r.status_code != 200:
             stop(f"Groq error {r.status_code}: {r.text[:300]}")
         return r.json()["choices"][0]["message"].get("content") or ""
-    stop("Groq is still busy after 3 tries. Run the workflow again in a minute.")
+    stop("Groq is still busy after 5 tries. Wait a few minutes and run again.")
 
 
 def pull_json(text, opener):
@@ -157,6 +163,7 @@ def find_leads(settings, companies):
         '{"name": "", "role": "", "company": "", "email": "", "phone": "", "linkedin": "", '
         '"website": "", "location": "", "details": "", "why_fit": "", "source": ""}\n\n'
         "NOTES:\n" + notes,
+        max_tokens=3000,
     )
     leads = pull_json(structured, "[")
     if not isinstance(leads, list):
@@ -195,7 +202,7 @@ def draft_email(lead, settings):
         "Sign off with: " + str(settings.get("Signature", "")) + "\n\n"
         "Write an email to this lead:\n" + json.dumps(lead, ensure_ascii=False)
     )
-    email = pull_json(ask_groq(system, user), "{")
+    email = pull_json(ask_groq(system, user, max_tokens=1200), "{")
     if not isinstance(email, dict):
         return "", ""
     return str(email.get("subject", "")), str(email.get("body", ""))
